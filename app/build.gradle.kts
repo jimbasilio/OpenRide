@@ -104,13 +104,31 @@ android {
                 abiFilters += "arm64-v8a"
             }
         }
+        // Jim's side-by-side test build of the auto-pause / captions settings. Same real sensors
+        // as debugReal, but its own applicationId (.beta) and name so it installs next to the
+        // official app without touching its rides. Sends no telemetry and never self-updates
+        // (no "beta" release asset exists, so the updater finds nothing to install).
+        create("debugBeta") {
+            initWith(getByName("debugReal"))
+            applicationIdSuffix = ".beta"
+            versionNameSuffix = "-beta"
+            buildConfigField("String", "UPDATE_APK_ASSET_INFIX", "\"beta\"")
+            buildConfigField("boolean", "TELEMETRY_SEND", "false")
+            buildConfigField("boolean", "TELEMETRY_DEBUG_EVENTS", "true")
+            matchingFallbacks += listOf("debugReal", "debug")
+        }
     }
+
 
     // debugReal is created with initWith(debug), which copies build settings but not source
     // sets. Share the debug-only tools (the head-tracker bench and fixture logger, #33) with it
     // so they run on the bike with the real sensors. Release never sees them.
     sourceSets {
         getByName("debugReal") {
+            java.srcDir("src/debug/java")
+            manifest.srcFile("src/debug/AndroidManifest.xml")
+        }
+        getByName("debugBeta") {
             java.srcDir("src/debug/java")
             manifest.srcFile("src/debug/AndroidManifest.xml")
         }

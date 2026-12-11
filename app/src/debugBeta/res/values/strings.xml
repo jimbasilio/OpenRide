@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Jim's side-by-side test build: distinguishable from the official OpenRide on the bike. -->
+    <string name="app_name">OpenRide Beta</string>
+</resources>
