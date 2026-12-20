@@ -35,6 +35,13 @@ class YouTubeEmbedTest {
         // Video completion → auto-end the workout (via the injected JS interface).
         assertTrue(html.contains("YT.PlayerState.ENDED"))
         assertTrue(html.contains("${YouTubeEmbed.BRIDGE_NAME}.onVideoEnded()"))
+        // Direct YouTube play/pause taps sync back into ride state (debounced + visibility-gated).
+        assertTrue(html.contains("YT.PlayerState.PAUSED"))
+        assertTrue(html.contains("${YouTubeEmbed.BRIDGE_NAME}.onPlayerPaused()"))
+        assertTrue(html.contains("${YouTubeEmbed.BRIDGE_NAME}.onPlayerResumed()"))
+        assertTrue(html.contains("function openrideSyncMuted(muted)"))
+        assertTrue(html.contains("${YouTubeEmbed.BRIDGE_NAME}.onPlayerMutedChanged(mutedNow)"))
+        assertTrue(html.contains("document.visibilityState === 'visible'"))
     }
 
     @Test(expected = IllegalArgumentException::class)
