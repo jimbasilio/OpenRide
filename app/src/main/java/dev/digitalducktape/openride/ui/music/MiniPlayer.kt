@@ -287,7 +287,7 @@ private fun OpenMusicAppButton(monitor: NowPlayingMonitor, surface: MusicSurface
 
     OrSecondaryButton(
         text = app?.let { "Open ${it.label}" } ?: "Music",
-        icon = OrIcons.MusicNote,
+        icon = if (surface == MusicSurface.VIDEO_RIDE) null else OrIcons.MusicNote,
         onClick = {
             telemetry.trackSafely { MusicPlayerOpen(surface) }
             if (app == null || !MusicApps.open(context, app.packageName)) picking = true

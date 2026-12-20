@@ -1,0 +1,151 @@
+package dev.digitalducktape.openride.ui.ride
+
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import dev.digitalducktape.openride.core.ride.LiveAggregates
+import dev.digitalducktape.openride.core.ride.RideGoal
+import dev.digitalducktape.openride.core.ride.RideSessionState
+import dev.digitalducktape.openride.core.sensor.BikeMetrics
+import dev.digitalducktape.openride.core.sensor.ConnectionState
+import dev.digitalducktape.openride.core.units.UnitSystem
+import dev.digitalducktape.openride.ui.theme.OpenRideTheme
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+
+@RunWith(AndroidJUnit4::class)
+class VideoRideHudTest {
+
+    @get:Rule val compose = createComposeRule()
+
+    @Test
+    fun `heartRate maps Off, Waiting, Live, and Lost cleanly`() {
+        assertEquals(VideoHrDisplay.Off, VideoHudLabels.heartRate(InRideUiState()))
+        assertEquals(
+            VideoHrDisplay.Waiting,
+            VideoHudLabels.heartRate(InRideUiState(heartRatePaired = true, heartRateConnectionState = ConnectionState.Unavailable)),
+        )
+        assertEquals(
+            VideoHrDisplay.Live(152),
+            VideoHudLabels.heartRate(
+                InRideUiState(
+                    heartRatePaired = false,
+                    heartRateConnectionState = ConnectionState.Connected,
+                    heartRateBpm = 152,
+                ),
+            ),
+        )
+        assertEquals(
+            VideoHrDisplay.Lost,
+            VideoHudLabels.heartRate(
+                InRideUiState(
+                    heartRatePaired = true,
+                    heartRateConnectionState = ConnectionState.Disconnected,
+                    heartRateBpm = null,
+                ),
+            ),
+        )
+    }
+
+    @Test
+    fun `isLongElapsed flips at one hour and statusNotice flags offline or auto-pause`() {
+        assertFalse(VideoHudLabels.isLongElapsed(3_599))
+        assertTrue(VideoHudLabels.isLongElapsed(3_600))
+        assertNull(VideoHudLabels.statusNotice(InRideUiState()))
+        assertEquals("NO SENSORS", VideoHudLabels.statusNotice(InRideUiState(sensorsOffline = true)))
+        assertEquals("AUTO-PAUSED", VideoHudLabels.statusNotice(InRideUiState(autoPaused = true)))
+        assertEquals("GOAL 30:00", VideoHudLabels.goalLabel(RideGoal.Duration(1_800)))
+        assertEquals("GOAL 250 KJ", VideoHudLabels.goalLabel(RideGoal.Output(250.0)))
+    }
+
+    @Test
+    fun `VideoMetricsDock renders live bike metrics, live HR, and trip stats`() {
+        val state = InRideUiState(
+            elapsedSec = 886,
+            sessionState = RideSessionState.Active,
+            metrics = BikeMetrics(cadenceRpm = 67, resistancePercent = 44, powerWatts = 99, speedMph = 16.2),
+            aggregates = LiveAggregates(avgCadence = 59, maxCadence = 73, avgPower = 81, maxPower = 117, avgResistance = 41),
+            distanceMiles = 3.65,
+            ftp = 200,
+            heartRateBpm = 142,
+            heartRateConnectionState = ConnectionState.Connected,
+            units = UnitSystem.Imperial,
+        )
+
+        compose.setContent {
+            OpenRideTheme {
+                VideoMetricsDock(uiState = state)
+            }
+        }
+
+        compose.onNodeWithText("67").assertIsDisplayed()
+        compose.onNodeWithText("99").assertIsDisplayed()
+        compose.onNodeWithText("44").assertIsDisplayed()
+        compose.onNodeWithText("142").assertIsDisplayed()
+        compose.onNodeWithText("16.2").assertIsDisplayed()
+        compose.onNodeWithText("3.65").assertIsDisplayed()
+        compose.onNodeWithText("72").assertIsDisplayed()
+    }
+
+    @Test
+    fun `VideoMetricsDock renders four-digit watts and disconnected HR cleanly`() {
+        val state = InRideUiState(
+            elapsedSec = 5_025,
+            sessionState = RideSessionState.Active,
+            metrics = BikeMetrics(cadenceRpm = 118, resistancePercent = 100, powerWatts = 1234, speedMph = 31.2),
+            aggregates = LiveAggregates(avgCadence = 101, maxCadence = 131, avgPower = 612, maxPower = 1388, avgResistance = 88),
+            distanceMiles = 41.07,
+            heartRatePaired = true,
+            heartRateConnectionState = ConnectionState.Disconnected,
+        )
+
+        compose.setContent {
+            OpenRideTheme {
+                VideoMetricsDock(uiState = state)
+            }
+        }
+
+        compose.onNodeWithText("1234").assertIsDisplayed()
+        compose.onNodeWithText("1388").assertIsDisplayed()
+        compose.onNodeWithText("Lost").assertIsDisplayed()
+    }
+
+    @Test
+    fun `VideoRideControls wires mute, pause, end, and hide actions with accessible labels`() {
+        var muted = 0
+        var paused = 0
+        var ended = 0
+        var hidden = 0
+
+        compose.setContent {
+            OpenRideTheme {
+                VideoRideControls(
+                    classMuted = false,
+                    isPaused = false,
+                    onToggleMute = { muted++ },
+                    onPauseResume = { paused++ },
+                    onEndRide = { ended++ },
+                    onHideHud = { hidden++ },
+                )
+            }
+        }
+
+        compose.onNodeWithContentDescription("Mute class").performClick()
+        compose.onNodeWithContentDescription("Pause ride").performClick()
+        compose.onNodeWithText("End").performClick()
+        compose.onNodeWithContentDescription("Hide ride HUD").performClick()
+
+        assertEquals(1, muted)
+        assertEquals(1, paused)
+        assertEquals(1, ended)
+        assertEquals(1, hidden)
+    }
+}
