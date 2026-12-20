@@ -38,6 +38,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import dev.digitalducktape.openride.core.backup.MediaStoreAutoBackupStore
+import dev.digitalducktape.openride.core.ble.AndroidFtmsBroadcaster
+import dev.digitalducktape.openride.core.ble.FtmsBroadcastSettings
+import dev.digitalducktape.openride.core.ble.FtmsBroadcastState
+import dev.digitalducktape.openride.core.ble.InMemoryFtmsBroadcastSettings
 import dev.digitalducktape.openride.core.music.MusicApp
 import dev.digitalducktape.openride.core.route.RouteHolder
 import dev.digitalducktape.openride.ui.common.ExportShare
@@ -87,6 +91,9 @@ fun ProfileTabScreen(
     autoPauseSettings: AutoPauseSettings,
     /** Whether YouTube classes start with captions hidden (off by default). */
     classCaptionsSettings: ClassCaptionsSettings,
+    /** Opt-in Bluetooth FTMS bike broadcast (off by default). */
+    ftmsBroadcastSettings: FtmsBroadcastSettings = remember { InMemoryFtmsBroadcastSettings() },
+    ftmsBroadcastState: FtmsBroadcastState = FtmsBroadcastState.Off,
     onEditProfile: () -> Unit,
     onRestoreComplete: () -> Unit,
     onManageHeartRateStrap: () -> Unit,
@@ -180,6 +187,12 @@ fun ProfileTabScreen(
     val units by unitsSettings.system.collectAsState()
     val autoPause by autoPauseSettings.enabled.collectAsState()
     val captionsHidden by classCaptionsSettings.hidden.collectAsState()
+    val ftmsEnabled by ftmsBroadcastSettings.enabled.collectAsState()
+    val requestFtmsPermissions = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions(),
+    ) { results ->
+        if (results.values.all { it }) ftmsBroadcastSettings.set(true)
+    }
     var showOverlayInfo by remember { mutableStateOf(false) }
     val sharing = consent == Consent.Granted
     val pairedStrap = activeProfile?.pairedHrDeviceAddress != null
@@ -317,6 +330,31 @@ fun ProfileTabScreen(
                             }
                         },
                         contentDescription = "Display OpenRide in other apps",
+                    )
+                }
+                OrSettingsDivider()
+                OrSettingsRow(
+                    title = "Broadcast bike over Bluetooth",
+                    value = ProfileTabLabels.ftmsBroadcast(ftmsEnabled, ftmsBroadcastState),
+                    valueColor = when {
+                        !ftmsEnabled -> OrColors.OnSurfaceMuted
+                        ftmsBroadcastState is FtmsBroadcastState.Unavailable -> OrColors.Warning
+                        ftmsBroadcastState is FtmsBroadcastState.Broadcasting -> OrColors.Success
+                        else -> OrColors.OnSurfaceMuted
+                    },
+                ) {
+                    OrSwitch(
+                        checked = ftmsEnabled,
+                        onCheckedChange = { on ->
+                            if (!on) {
+                                ftmsBroadcastSettings.set(false)
+                            } else if (AndroidFtmsBroadcaster.hasBroadcastPermissions(context)) {
+                                ftmsBroadcastSettings.set(true)
+                            } else {
+                                requestFtmsPermissions.launch(AndroidFtmsBroadcaster.requiredBroadcastPermissions())
+                            }
+                        },
+                        contentDescription = "Broadcast bike metrics over Bluetooth FTMS",
                     )
                 }
             }

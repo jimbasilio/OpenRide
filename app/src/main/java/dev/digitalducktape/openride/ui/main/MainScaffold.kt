@@ -258,6 +258,7 @@ fun MainScaffold(
                 val webhookState by remember(activeProfile?.uuid) {
                     activeProfile?.uuid?.let(appContainer.webhookSettings::observe) ?: flowOf(WebhookState(null, null))
                 }.collectAsState(initial = WebhookState(null, null))
+                val ftmsBroadcastState by appContainer.ftmsBroadcastController.state.collectAsState()
                 ProfileTabScreen(
                     viewModel = profileViewModel,
                     activeProfile = activeProfile,
@@ -265,6 +266,8 @@ fun MainScaffold(
                     unitsSettings = appContainer.unitsSettings,
                     autoPauseSettings = appContainer.autoPauseSettings,
                     classCaptionsSettings = appContainer.classCaptionsSettings,
+                    ftmsBroadcastSettings = appContainer.ftmsBroadcastSettings,
+                    ftmsBroadcastState = ftmsBroadcastState,
                     onOverlaySwitched = { on ->
                         appContainer.telemetry.trackSafely { OverlaySetting(if (on) OnOff.ON else OnOff.OFF) }
                     },

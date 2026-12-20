@@ -32,6 +32,7 @@
         android:name="android.permission.BLUETOOTH_SCAN"
         android:usesPermissionFlags="neverForLocation" />
     <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
+    <uses-permission android:name="android.permission.BLUETOOTH_ADVERTISE" />
 
     <!-- Opt-in in-app self-updater (PRD #22, T22): lets OpenRide hand a downloaded APK to the
          system package installer, so updating the bike's tablet doesn't mean re-running ADB.

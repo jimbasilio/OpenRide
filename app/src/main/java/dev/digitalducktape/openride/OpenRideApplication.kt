@@ -47,6 +47,9 @@ class OpenRideApplication : Application() {
         // rather than only whenever a screen happens to reference it first.
         appContainer.heartRateManager
 
+        // Optional BLE FTMS broadcast stays idle until the rider enables it in Settings.
+        appContainer.ftmsBroadcastController
+
         // #85: app_open once per process on the first foreground with consent (the process can
         // start in the games host, so this is not MainActivity's job).
         val appOpenReporter = AppOpenReporter(

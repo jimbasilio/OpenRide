@@ -1,5 +1,6 @@
 package dev.digitalducktape.openride.ui.profile
 
+import dev.digitalducktape.openride.core.ble.FtmsBroadcastState
 import dev.digitalducktape.openride.core.data.Profile
 import dev.digitalducktape.openride.core.units.UnitSystem
 
@@ -29,6 +30,17 @@ object ProfileTabLabels {
     /** The Hide class captions row's value. */
     fun classCaptions(hidden: Boolean): String =
         if (hidden) "On. Classes start without captions" else "Off. YouTube decides"
+
+    /** The Broadcast bike over Bluetooth row's value. */
+    fun ftmsBroadcast(enabled: Boolean, state: FtmsBroadcastState): String = when {
+        !enabled -> "Off. Share watts and cadence with watches or apps"
+        state is FtmsBroadcastState.Broadcasting && state.connectedClients > 0 ->
+            "Broadcasting  •  ${state.connectedClients} connected"
+        state is FtmsBroadcastState.Broadcasting -> "Broadcasting  •  Ready to pair"
+        state is FtmsBroadcastState.Starting -> "Starting Bluetooth broadcast…"
+        state is FtmsBroadcastState.Unavailable -> state.reason
+        else -> "Waiting for active ride"
+    }
 
     /** The Set music app row's value: the chosen app, or that none is yet. */
     fun musicApp(label: String?): String = label ?: "Not chosen yet"

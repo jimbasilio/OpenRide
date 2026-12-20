@@ -20,6 +20,10 @@ import dev.digitalducktape.openride.core.telemetry.RideTelemetryTracker
 import java.time.ZoneId
 import androidx.room.Room
 import dev.digitalducktape.openride.core.backup.AutoBackupManager
+import dev.digitalducktape.openride.core.ble.AndroidFtmsBroadcaster
+import dev.digitalducktape.openride.core.ble.FtmsBroadcastController
+import dev.digitalducktape.openride.core.ble.FtmsBroadcastSettings
+import dev.digitalducktape.openride.core.ble.SharedPrefsFtmsBroadcastSettings
 import dev.digitalducktape.openride.core.backup.BackupRepository
 import dev.digitalducktape.openride.core.backup.MediaStoreAutoBackupStore
 import dev.digitalducktape.openride.core.camera.CameraXFaceSource
@@ -304,6 +308,24 @@ class AppContainer(private val applicationContext: Context) {
 
     /** Whether YouTube classes start with captions hidden: off (YouTube decides) unless the rider turns it on. */
     val classCaptionsSettings: ClassCaptionsSettings by lazy { SharedPrefsClassCaptionsSettings(applicationContext) }
+
+    /** Opt-in Bluetooth FTMS (0x1826) bike broadcast; off by default to avoid colliding with Grupetto. */
+    val ftmsBroadcastSettings: FtmsBroadcastSettings by lazy { SharedPrefsFtmsBroadcastSettings(applicationContext) }
+
+    /** Broadcasts live speed/cadence/resistance/power over BLE FTMS when opted in and OpenRide is active. */
+    val ftmsBroadcastController: FtmsBroadcastController by lazy {
+        FtmsBroadcastController(
+            settings = ftmsBroadcastSettings,
+            bikeDataSource = bikeDataSource,
+            broadcaster = AndroidFtmsBroadcaster(applicationContext),
+            scope = containerScope,
+            wanted = strapWanted(
+                foreground = ProcessLifecycleOwner.get().lifecycle.currentStateFlow
+                    .map { it.isAtLeast(Lifecycle.State.STARTED) },
+                rideActive = flow { emitAll(rideSessionManager.isRideActive) },
+            ),
+        )
+    }
 
     /**
      * Starts [RideOverlayService] whenever an app ride starts recording ([RideOverlayPolicy.serviceWanted]),
