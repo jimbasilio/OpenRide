@@ -1,8 +1,5 @@
 package dev.digitalducktape.openride.ui.ride
 
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -13,6 +10,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -50,10 +48,10 @@ import kotlinx.coroutines.withTimeoutOrNull
  *   up to cheer.
  */
 class JouleStage(private val stays: Boolean = true) {
-    private val clock = Animatable(0f)
+    private val clock = mutableFloatStateOf(0f)
     var act: Act? by mutableStateOf(null)
         private set
-    val sec: Float get() = clock.value
+    val sec: Float get() = clock.floatValue
 
     /** Follows the ride until cancelled. [hello] is what he says as he arrives, if anything. */
     suspend fun follow(news: Flow<JouleNews>, hello: () -> Cheer?) = try {
@@ -94,9 +92,9 @@ class JouleStage(private val stays: Boolean = true) {
     }
 
     private suspend fun play(next: Act) {
-        clock.snapTo(0f)
+        clock.floatValue = 0f
         act = next
-        clock.animateTo(next.length, tween((next.length * 1_000).toInt(), easing = LinearEasing))
+        animateAt30Fps(next.length) { clock.floatValue = it }
         if (!stays) act = null
     }
 
@@ -143,10 +141,14 @@ fun Joule(stage: JouleStage, modifier: Modifier = Modifier, narrow: Boolean = fa
 internal fun JouleScene(act: Act, sec: () -> Float, modifier: Modifier = Modifier, narrow: Boolean = false) {
     val measurer = rememberTextMeasurer()
     val name = remember { measurer.measure("JOULE", OrType.Title.copy(fontSize = 24.sp, fontWeight = FontWeight.Black, color = Ink)) }
-    val count = OrType.Title.copy(fontWeight = FontWeight.Black, color = CrownGold)
-    val one = remember { measurer.measure("+1", count.copy(fontSize = 19.sp)) }
-    val total = remember(act.to.kj) { measurer.measure("${act.to.kj} kJ", count.copy(fontSize = 26.sp)) }
+    val count = remember { OrType.Title.copy(fontWeight = FontWeight.Black, color = CrownGold) }
+    val one = remember(narrow) { if (narrow) null else measurer.measure("+1", count.copy(fontSize = 19.sp)) }
+    val needsTotal = !narrow && act.kind == Act.Kind.CHEER && act.cheer?.mood == Cheer.Mood.HAPPY
+    val total = remember(act.to.kj, needsTotal) {
+        if (needsTotal) measurer.measure("${act.to.kj} kJ", count.copy(fontSize = 26.sp)) else null
+    }
     val feeding = remember(act, narrow) { Feeding(act, narrow) }
+    val scratch = remember { JouleScratch() }
     val words = Modifier.graphicsLayer {
         alpha = during(sec(), 0.7f, act.length - 0.4f, 0.25f)
         translationY = (1 - alpha) * 10.dp.toPx()
@@ -166,7 +168,7 @@ internal fun JouleScene(act: Act, sec: () -> Float, modifier: Modifier = Modifie
                 withTransform({
                     translate(size.width / 2, size.height)
                     scale(unit, unit, Offset.Zero)
-                }) { drawAct(sec(), act, feeding, name, unit, narrow = true) }
+                }) { drawAct(sec(), act, feeding, name, unit, narrow = true, scratch = scratch) }
             }
         }
     } else {
@@ -179,12 +181,13 @@ internal fun JouleScene(act: Act, sec: () -> Float, modifier: Modifier = Modifie
             }
             Canvas(Modifier.size(width = 342.dp, height = 122.dp).clipToBounds()) {
                 val unit = 2.2.dp.toPx()
+                val now = sec()
                 withTransform({
                     translate(size.width - 33f * unit, size.height)
                     scale(unit, unit, Offset.Zero)
                 }) {
-                    drawAct(sec(), act, feeding, name, unit, narrow = false)
-                    drawCount(sec(), act, feeding, one, total, unit)
+                    drawAct(now, act, feeding, name, unit, narrow = false, scratch = scratch)
+                    if (one != null) drawCount(now, act, feeding, one, total, unit)
                 }
             }
         }

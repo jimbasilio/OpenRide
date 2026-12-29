@@ -5,10 +5,12 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathOperation
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.drawText
@@ -74,25 +76,37 @@ internal class Feeding(act: Act, private val narrow: Boolean) {
         maxOf(most, if (before in 0f..1f) before * before else jelly(sec - it.at + 0.08f, speed = 26f).coerceAtLeast(0f) * 0.8f)
     }
 
-    /** Where [piece] is and how far it has rolled, or `null` before it is out and once it is in the bowl. [top] is the heap's. */
-    fun place(piece: Piece, sec: Float, top: Float): Pair<Offset, Float>? {
-        val roll = if (piece === giant) ROLL * 2.4f else ROLL
-        val t = sec - piece.at
-        val bowl = Offset((if (narrow) 0f else BOWL_X) + piece.x, top)
-        val fall = ((t - roll) / FALL).coerceIn(0f, 1f)
-        return when {
-            t < 0 || t >= roll + FALL -> null
-            narrow -> Offset(bowl.x, lerp(-95f, top, (t / (roll + FALL)).let { it * it })) to t * 300f
-            t < roll -> {
-                // Down the slide, faster and faster.
-                val u = (t / roll).let { it * it * 0.75f + it * 0.25f }
-                val a = lerpOffset(SlideTop, SlideBend, u)
-                val b = lerpOffset(SlideBend, SlideLip, u)
-                lerpOffset(a, b, u) - Offset(0f, piece.size) to u * 420f
-            }
-            else -> {
-                val lip = SlideLip - Offset(0f, piece.size)
-                Offset(lerp(lip.x, bowl.x, fall), lerp(lip.y, bowl.y, fall * fall) - 24f * fall * (1 - fall)) to 420f + fall * 260f
+    /** Calls [onPlaced] for each piece currently in flight with its position, size, and rotation. */
+    inline fun forEachInFlight(sec: Float, top: Float, onPlaced: (at: Offset, size: Float, turned: Float) -> Unit) {
+        val bowlBaseX = if (narrow) 0f else BOWL_X
+        for (i in pieces.indices) {
+            val piece = pieces[i]
+            val roll = if (piece === giant) ROLL * 2.4f else ROLL
+            val t = sec - piece.at
+            if (t < 0 || t >= roll + FALL) continue
+            val bowlX = bowlBaseX + piece.x
+            when {
+                narrow -> {
+                    val p = t / (roll + FALL)
+                    onPlaced(Offset(bowlX, lerp(-95f, top, p * p)), piece.size, t * 300f)
+                }
+                t < roll -> {
+                    // Down the slide, faster and faster.
+                    val u = (t / roll).let { it * it * 0.75f + it * 0.25f }
+                    val a = lerpOffset(SlideTop, SlideBend, u)
+                    val b = lerpOffset(SlideBend, SlideLip, u)
+                    onPlaced(lerpOffset(a, b, u) - Offset(0f, piece.size), piece.size, u * 420f)
+                }
+                else -> {
+                    val fall = ((t - roll) / FALL).coerceIn(0f, 1f)
+                    val lipX = SlideLip.x
+                    val lipY = SlideLip.y - piece.size
+                    onPlaced(
+                        Offset(lerp(lipX, bowlX, fall), lerp(lipY, top, fall * fall) - 24f * fall * (1 - fall)),
+                        piece.size,
+                        420f + fall * 260f,
+                    )
+                }
             }
         }
     }
@@ -125,7 +139,15 @@ internal fun joulePose(sec: Float, act: Act): JoulePose {
 }
 
 /** [act] at [sec]. Beside a class ([narrow]) he stands behind his bowl instead of next to it, and only for as long as it takes. */
-internal fun DrawScope.drawAct(sec: Float, act: Act, feeding: Feeding, name: TextLayoutResult, unit: Float, narrow: Boolean) {
+internal fun DrawScope.drawAct(
+    sec: Float,
+    act: Act,
+    feeding: Feeding,
+    name: TextLayoutResult,
+    unit: Float,
+    narrow: Boolean,
+    scratch: JouleScratch = JouleScratch(),
+) {
     // When things pop up and duck again; long ago and never if he is here to stay.
     val arrives = narrow || act.kind == Act.Kind.ARRIVE
     val out = if (narrow) act.length - 0.55f else NEVER
@@ -140,7 +162,7 @@ internal fun DrawScope.drawAct(sec: Float, act: Act, feeding: Feeding, name: Tex
     withTransform({ translate(0f, if (narrow) -17f else 0f) }) {
         // Behind it, he waits for the bowl to hide the rest of him.
         val at = if (narrow) 0.45f else 0.2f
-        drawVisitor(sec, act, up(at, out - 0.1f), wobble(at), hold = up(at - 0.2f), behindBowl = narrow)
+        drawVisitor(sec, act, up(at, out - 0.1f), wobble(at), hold = up(at - 0.2f), behindBowl = narrow, scratch = scratch)
     }
     if (!narrow) drawFeeder(sec, feeding, up(0.1f), wobble(0.15f))
     val bowlAt = if (narrow) 0f else 0.45f
@@ -155,14 +177,22 @@ internal fun DrawScope.drawAct(sec: Float, act: Act, feeding: Feeding, name: Tex
     }) {
         drawBowl(full, act.to.bigger, name, unit) {
             withTransform({ translate(-bowlX, -drop) }) {
-                feeding.pieces.forEach { piece -> feeding.place(piece, sec, top)?.let { (at, turned) -> kibble(at, piece.size, turned, stretch = 0.12f) } }
+                feeding.forEachInFlight(sec, top) { at, size, turned -> kibble(at, size, turned, stretch = 0.12f) }
             }
         }
     }
     feeding.giant?.let { drawSpill(sec - feeding.lands(it), bowlX) }
 }
 
-private fun DrawScope.drawVisitor(sec: Float, act: Act, up: Float, wobble: Float, hold: Float, behindBowl: Boolean) {
+private fun DrawScope.drawVisitor(
+    sec: Float,
+    act: Act,
+    up: Float,
+    wobble: Float,
+    hold: Float,
+    behindBowl: Boolean,
+    scratch: JouleScratch,
+) {
     val pose = joulePose(sec, act)
     val mood = act.cheer?.mood
     val trick = if (act.kind == Act.Kind.CHEER && mood == Mood.HAPPY) act.number % 3 else -1
@@ -178,14 +208,15 @@ private fun DrawScope.drawVisitor(sec: Float, act: Act, up: Float, wobble: Float
     withTransform({
         translate(0.7f * eager * sin(sec * 31f), 50f * (1 - up) - 6f * hop)
         scale(1 + 0.7f * squash, 1 - squash, Offset.Zero)
-        rotate(tilt, Offset(0f, -8f))
-    }) { drawJoule(Offset(0f, -28.5f), sec, pose, crown = false, lively = during(sec, 0f, act.length, 0.2f)) }
+        rotate(tilt, VisitorPivot)
+    }) { drawJoule(VisitorHeadCenter, sec, pose, crown = false, lively = during(sec, 0f, act.length, 0.2f), scratch = scratch) }
 
     if (behindBowl && pose.wave < 0.1f) return
     // His paws have hold of the edge before the rest of him is up. For a record both go up.
     val low = 12f * (1 - hold)
     val tap = 2.5f * abs(sin(sec * 11f)) * eager
-    for (side in listOf(-1, 1)) {
+    for (idx in 0..1) {
+        val side = if (idx == 0) -1 else 1
         val wave = if (side > 0 || mood == Mood.WILD) pose.wave else 0f
         val swing = 4.5f * sin(sec * 13f + side) * wave
         drawPaw(
@@ -198,44 +229,21 @@ private fun DrawScope.drawVisitor(sec: Float, act: Act, up: Float, wobble: Float
 
 /** His bowl, filled to [fill], with [falling] behind its front as it drops in. */
 private fun DrawScope.drawBowl(fill: Float, bigger: Boolean, name: TextLayoutResult, unit: Float, falling: () -> Unit) {
-    val mouth = Rect(-25f, MOUTH - 5.5f, 25f, MOUTH + 5.5f)
-    drawOval(Ink, mouth.topLeft - Offset(2f, 2f), Size(mouth.width + 4f, mouth.height + 4f))
-    drawOval(Color(0xFF4A5D12), mouth.topLeft, mouth.size)
+    drawOval(Ink, BowlMouthOuterTopLeft, BowlMouthOuterSize)
+    drawOval(BowlInsideColor, BowlMouthTopLeft, BowlMouthSize)
     // Down in the bowl at first, then level with the rim, then a heap.
     val level = MOUTH + 7.5f * (1 - fill / 0.8f).coerceAtLeast(0f)
     val heap = 7f * ((fill - 0.8f) / 0.2f).coerceIn(0f, 1.2f)
     if (fill > 0.02f) {
-        drawOval(KibbleDark, Offset(-21f, level - 3.5f), Size(42f, 9f))
+        drawOval(KibbleDark, Offset(-21f, level - 3.5f), BowlKibbleBaseSize)
         Heap.forEachIndexed { i, (x, y) -> kibble(Offset(x, level + 1f - heap * y - if (i % 2 == 0) 1.6f else 0f), KIBBLE, i * 50f, light = i % 2 == 1) }
     }
     falling()
     val color = if (bigger) CrownGold else OrColors.DefaultAccent
-    val front = Path().apply {
-        moveTo(-25f, MOUTH)
-        cubicTo(-22f, MOUTH + 7.4f, 22f, MOUTH + 7.4f, 25f, MOUTH)
-        cubicTo(26f, -11f, 28f, -5f, 29.5f, -1f)
-        cubicTo(29.5f, 1f, 27f, 1f, 26f, 1f)
-        lineTo(-26f, 1f)
-        cubicTo(-27f, 1f, -29.5f, 1f, -29.5f, -1f)
-        cubicTo(-28f, -5f, -26f, -11f, -25f, MOUTH)
-        close()
-    }
-    part(color, front)
-    clipPath(front) {
-        blob(if (bigger) Color(0xFFD9A021) else LimeDark) {
-            moveTo(-30f, -2.4f)
-            cubicTo(-12f, 0.4f, 12f, 0.4f, 30f, -2.4f)
-            lineTo(30f, 2f)
-            lineTo(-30f, 2f)
-            close()
-        }
-        // The light on its rim.
-        val rim = Path().apply {
-            moveTo(-23.5f, MOUTH + 2.4f)
-            cubicTo(-20f, MOUTH + 8.6f, 20f, MOUTH + 8.6f, 23.5f, MOUTH + 2.4f)
-        }
-        drawPath(rim, Color.White.copy(alpha = 0.55f), style = Stroke(1.1f, cap = StrokeCap.Round))
-    }
+    part(color, VisitPaths.bowlFront)
+    drawPath(VisitPaths.bowlBottomShade, if (bigger) BowlGoldShade else LimeDark)
+    // The light on its rim (strictly inside bowlFront).
+    drawPath(VisitPaths.bowlRim, RimHighlightColor, style = RimStroke)
     if (fill > 1.05f) Over.forEachIndexed { i, (x, y) -> kibble(Offset(x, MOUTH + y), KIBBLE, i * 70f, light = i % 2 == 0) }
     withTransform({ scale(1 / unit, 1 / unit, Offset.Zero) }) {
         drawText(name, topLeft = Offset(-name.size.width / 2f, -5.6f * unit - name.size.height / 2f))
@@ -246,12 +254,7 @@ private fun DrawScope.drawBowl(fill: Float, bigger: Boolean, name: TextLayoutRes
  * The kilojoules coming out of the bowl. Each piece sends up its own [one] as it lands, which grows, floats up and
  * pops; when they come fast there is a stream of them. A cheer sends up hearts, and then the ride's [total].
  */
-internal fun DrawScope.drawCount(sec: Float, act: Act, feeding: Feeding, one: TextLayoutResult, total: TextLayoutResult, unit: Float) {
-    fun number(text: TextLayoutResult): DrawScope.(Float) -> Unit = { shown ->
-        withTransform({ scale(1 / unit, 1 / unit, Offset.Zero) }) {
-            drawText(text, topLeft = -Offset(text.size.width / 2f, text.size.height / 2f), alpha = shown)
-        }
-    }
+internal fun DrawScope.drawCount(sec: Float, act: Act, feeding: Feeding, one: TextLayoutResult, total: TextLayoutResult?, unit: Float) {
     val cheers = act.kind == Act.Kind.CHEER
     if (cheers && act.cheer?.mood != Mood.HAPPY) return
     feeding.pieces.forEachIndexed { i, piece ->
@@ -259,19 +262,29 @@ internal fun DrawScope.drawCount(sec: Float, act: Act, feeding: Feeding, one: Te
         val rise = 1 - (1 - t) * (1 - t)
         val column = if (cheers) Columns[i % Columns.size] else Columns[(act.from.kj + i) % Columns.size] * 0.6f
         val at = Offset(BOWL_X + column * (0.5f + 0.5f * rise), MOUTH - 4f - 24f * rise)
-        bubble(t, at, reach = 6f, popAt = 0.8f, sparks = 5) { shown -> if (cheers) heart(shown) else number(one)(shown) }
+        bubble(t, at, reach = 6f, popAt = 0.8f, sparks = 5) { shown ->
+            if (cheers) heart(shown) else drawBubbleText(one, unit, shown)
+        }
     }
-    if (cheers) {
+    if (cheers && total != null) {
         val t = (sec - feeding.pieces.maxOf(feeding::lands) - 0.55f) / 1.7f
         val rise = 1 - (1 - (t / 0.3f).coerceIn(0f, 1f)).let { it * it * it }
-        bubble(t, Offset(BOWL_X, MOUTH - 2f - 22f * rise - 1.2f * sin(sec * 5f) * rise), reach = total.size.width / unit * 0.55f, popAt = 0.9f, sparks = 11, draw = number(total))
+        bubble(t, Offset(BOWL_X, MOUTH - 2f - 22f * rise - 1.2f * sin(sec * 5f) * rise), reach = total.size.width / unit * 0.55f, popAt = 0.9f, sparks = 11) { shown ->
+            drawBubbleText(total, unit, shown)
+        }
     }
 }
 
-private fun DrawScope.heart(shown: Float) = drawPath(Heart, Color(0xFFFF6B81).copy(alpha = shown))
+private fun DrawScope.drawBubbleText(text: TextLayoutResult, unit: Float, shown: Float) {
+    withTransform({ scale(1 / unit, 1 / unit, Offset.Zero) }) {
+        drawText(text, topLeft = Offset(-text.size.width / 2f, -text.size.height / 2f), alpha = shown)
+    }
+}
+
+private fun DrawScope.heart(shown: Float) = drawPath(VisitPaths.heart, HeartColor.copy(alpha = shown))
 
 /** Something that swells up a little too far, settles, and pops like a soap bubble, [t] from 0 to 1. [draw] is told how visible it is. */
-private fun DrawScope.bubble(t: Float, at: Offset, reach: Float, popAt: Float, sparks: Int, draw: DrawScope.(Float) -> Unit) {
+private inline fun DrawScope.bubble(t: Float, at: Offset, reach: Float, popAt: Float, sparks: Int, draw: DrawScope.(Float) -> Unit) {
     if (t !in 0f..1f) return
     val grown = (t / (popAt * 0.4f)).coerceIn(0f, 1f) - 1
     val pop = ((t - popAt) / (1 - popAt)).coerceIn(0f, 1f)
@@ -281,22 +294,36 @@ private fun DrawScope.bubble(t: Float, at: Offset, reach: Float, popAt: Float, s
         scale(size, size, Offset.Zero)
     }) { draw((t / (popAt * 0.25f)).coerceIn(0f, 1f) * (1 - pop)) }
     if (pop <= 0f) return
+    val sparkColor = CrownGold.copy(alpha = 1 - pop)
+    val from = reach * (0.7f + 0.6f * pop)
+    val to = from + reach * 0.35f * (1 - pop)
     repeat(sparks) { i ->
         val turn = 2 * PI.toFloat() * (i + 0.3f) / sparks
         val way = Offset(cos(turn), 0.75f * sin(turn))
-        val from = reach * (0.7f + 0.6f * pop)
-        drawLine(CrownGold.copy(alpha = 1 - pop), at + way * from, at + way * (from + reach * 0.35f * (1 - pop)), 1.1f, StrokeCap.Round)
+        drawLine(sparkColor, at + way * from, at + way * to, 1.1f, StrokeCap.Round)
+    }
+}
+
+private class SpillSeed(val fromX: Float, val speedX: Float, val speedY: Float)
+
+private val SpillSeeds: List<SpillSeed> = Random(7).let { random ->
+    List(16) {
+        val fromX = random.nextFloat() * 36f - 18f
+        val speedX = fromX * 1.6f + random.nextFloat() * 30f - 15f
+        val speedY = 50f + random.nextFloat() * 45f
+        SpillSeed(fromX, speedX, speedY)
     }
 }
 
 /** What the big one knocks out of the bowl [since] it landed: up, down on the edge, a few bounces and away. */
 private fun DrawScope.drawSpill(since: Float, bowlX: Float) {
     if (since !in 0f..2.4f) return
-    val random = Random(7)
-    repeat(16) { i ->
-        val fromX = random.nextFloat() * 36f - 18f
-        val speedX = fromX * 1.6f + random.nextFloat() * 30f - 15f
-        var speedY = 50f + random.nextFloat() * 45f
+    val gone = ((since - 1.8f) / 0.5f).coerceIn(0f, 1f)
+    if (gone >= 1f) return
+    val kibbleSize = KIBBLE * (1 - gone)
+    for (i in SpillSeeds.indices) {
+        val seed = SpillSeeds[i]
+        var speedY = seed.speedY
         var height = 21f
         var t = since
         // Each bounce is half as fast as the last.
@@ -308,8 +335,7 @@ private fun DrawScope.drawSpill(since: Float, bowlX: Float) {
             height = 0f
         }
         val y = (height + speedY * t - GRAVITY * t * t / 2).coerceAtLeast(0f)
-        val gone = ((since - 1.8f) / 0.5f).coerceIn(0f, 1f)
-        if (gone < 1f) kibble(Offset(bowlX + fromX + speedX * since * 0.8f, -y - 2.4f), KIBBLE * (1 - gone), since * 400f + i * 40f, light = i % 2 == 0)
+        kibble(Offset(bowlX + seed.fromX + seed.speedX * since * 0.8f, -y - 2.4f), kibbleSize, since * 400f + i * 40f, light = i % 2 == 0)
     }
 }
 
@@ -322,62 +348,44 @@ private fun DrawScope.drawFeeder(sec: Float, feeding: Feeding, up: Float, wobble
         translate(FEEDER_X + 0.7f * strain, 60f * (1 - up))
         scale(1 + 0.6f * squash, 1 - squash, Offset.Zero)
     }) {
-        val slide = Path().apply {
-            val at = Offset(FEEDER_X, 0f)
-            (SlideTop - at).let { moveTo(it.x - 3f, it.y) }
-            quadraticTo((SlideBend - at).x, (SlideBend - at).y, (SlideLip - at).x, (SlideLip - at).y)
-        }
-        drawPath(slide, Ink, style = Stroke(8.6f, cap = StrokeCap.Round))
-        drawPath(slide, CrownGold, style = Stroke(5f, cap = StrokeCap.Round))
+        drawPath(VisitPaths.feederSlide, Ink, style = SlideOuterStroke)
+        drawPath(VisitPaths.feederSlide, CrownGold, style = SlideInnerStroke)
 
         // The jar, and the kibble in it that shakes as some of it leaves.
-        val jar = Offset(0f, -38.5f - 1.5f * bulge)
-        drawCircle(Ink, 13.9f, jar)
-        drawCircle(Color(0xFFD9EFFB), 12f, jar)
-        val inside = Path().apply { addOval(Rect(jar, 12f)) }
-        clipPath(inside) {
-            Jar.forEachIndexed { i, (x, y) -> kibble(jar + Offset(x + 0.8f * bulge * sin(sec * 40f + i), y - bulge * abs(cos(sec * 33f + i))), 3.1f, i * 60f, light = i % 3 == 0) }
+        val jarY = -38.5f - 1.5f * bulge
+        translate(0f, jarY) {
+            drawCircle(Ink, 13.9f, Offset.Zero)
+            drawCircle(JarGlassColor, 12f, Offset.Zero)
+            clipPath(VisitPaths.jarInside) {
+                Jar.forEachIndexed { i, (x, y) ->
+                    kibble(Offset(x + 0.8f * bulge * sin(sec * 40f + i), y - bulge * abs(cos(sec * 33f + i))), 3.1f, i * 60f, light = i % 3 == 0)
+                }
+            }
+            drawArc(Color.White, 190f, 55f, useCenter = false, topLeft = JarShineTopLeft, size = JarShineSize, style = JarShineStroke)
         }
-        val shine = Path().apply { addArc(Rect(jar, 9.2f), 190f, 55f) }
-        drawPath(shine, Color.White, style = Stroke(1.8f, cap = StrokeCap.Round))
         // The lid jumps when a big one gets out.
         val lid = feeding.giant?.let { 9f * during(sec, it.at, it.at + 0.5f, 0.22f) } ?: (1.6f * bulge)
         withTransform({
-            translate(0f, jar.y - 11f - lid)
+            translate(0f, jarY - 11f - lid)
             rotate(lid * 2f, Offset.Zero)
         }) {
-            part(OrColors.DefaultAccent) {
-                moveTo(-9f, 1.5f)
-                cubicTo(-8f, -4.5f, 8f, -4.5f, 9f, 1.5f)
-                close()
-            }
+            part(OrColors.DefaultAccent, VisitPaths.feederLid)
         }
 
         // Its belly, which is where a piece squeezes through.
-        withTransform({ scale(1 + 0.13f * bulge, 1 - 0.05f * bulge, Offset(0f, 0f)) }) {
-            val belly = Path().apply {
-                moveTo(-9f, -28f)
-                cubicTo(-10f, -20f, -17f, -14f, -15f, 1.5f)
-                lineTo(15f, 1.5f)
-                cubicTo(17f, -14f, 10f, -20f, 9f, -28f)
-                close()
-            }
-            part(MachineBlue, belly)
-            clipPath(belly) {
-                drawOval(MachineDark, Offset(-20f, -5f), Size(40f, 12f))
-                drawLine(Color.White.copy(alpha = 0.5f), Offset(-9.5f, -17f), Offset(-11.5f, -8f), 2f, StrokeCap.Round)
-            }
-            val crank = Offset(0f, -12f)
-            drawCircle(Ink, 6.6f, crank)
-            drawCircle(CrownGold, 4.9f, crank)
+        withTransform({ scale(1 + 0.13f * bulge, 1 - 0.05f * bulge, Offset.Zero) }) {
+            part(MachineBlue, VisitPaths.feederBelly)
+            drawPath(VisitPaths.feederBellyShade, MachineDark)
+            drawLine(BellyHighlightColor, BellyHighlightStart, BellyHighlightEnd, 2f, StrokeCap.Round)
+            drawCircle(Ink, 6.6f, CrankCenter)
+            drawCircle(CrownGold, 4.9f, CrankCenter)
             val turned = feeding.pieces.fold(0f) { sum, it -> sum + ((sec - it.at + 0.2f) / 0.3f).coerceIn(0f, 1f) } * 1.4f + 0.5f
             val handle = Offset(cos(turned), sin(turned)) * 4.6f
-            drawLine(Ink, crank - handle, crank + handle, 2.4f, StrokeCap.Round)
+            drawLine(Ink, CrankCenter - handle, CrankCenter + handle, 2.4f, StrokeCap.Round)
         }
-        val door = SlideTop - Offset(FEEDER_X + 2.5f, 4f)
         val open = 1 + 0.35f * bulge
-        drawOval(Ink, door - Offset(4.8f, 5.4f) * open, Size(9.6f, 10.8f) * open)
-        drawOval(Color(0xFF3A2413), door - Offset(3f, 3.6f) * open, Size(6f, 7.2f) * open)
+        drawOval(Ink, DoorCenter - Offset(4.8f, 5.4f) * open, Size(9.6f, 10.8f) * open)
+        drawOval(DoorInsideColor, DoorCenter - Offset(3f, 3.6f) * open, Size(6f, 7.2f) * open)
     }
 }
 
@@ -386,10 +394,11 @@ private fun DrawScope.kibble(at: Offset, size: Float, turned: Float, light: Bool
     translate(at.x, at.y)
     rotate(turned, Offset.Zero)
 }) {
-    val half = Size(size * (1 + stretch), size * (1 - stretch))
-    drawOval(Ink, Offset(-half.width - 0.9f, -half.height - 0.9f), Size(2 * half.width + 1.8f, 2 * half.height + 1.8f))
-    drawOval(if (light) KibbleLight else Kibble, Offset(-half.width, -half.height), Size(2 * half.width, 2 * half.height))
-    drawCircle(KibbleShine, 0.24f * size, Offset(-0.35f * half.width, -0.4f * half.height))
+    val halfW = size * (1 + stretch)
+    val halfH = size * (1 - stretch)
+    drawOval(Ink, Offset(-halfW - 0.9f, -halfH - 0.9f), Size(2 * halfW + 1.8f, 2 * halfH + 1.8f))
+    drawOval(if (light) KibbleLight else Kibble, Offset(-halfW, -halfH), Size(2 * halfW, 2 * halfH))
+    drawCircle(KibbleShine, 0.24f * size, Offset(-0.35f * halfW, -0.4f * halfH))
 }
 
 /** A few that come together roll out one by one; any more would take too long. */
@@ -406,9 +415,22 @@ private const val ROLL = 0.3f
 private const val FALL = 0.34f
 private const val GRAVITY = 190f
 
+private val VisitorPivot = Offset(0f, -8f)
+private val VisitorHeadCenter = Offset(0f, -28.5f)
+private val BowlMouthOuterTopLeft = Offset(-27f, MOUTH - 7.5f)
+private val BowlMouthOuterSize = Size(54f, 15f)
+private val BowlMouthTopLeft = Offset(-25f, MOUTH - 5.5f)
+private val BowlMouthSize = Size(50f, 11f)
+private val BowlKibbleBaseSize = Size(42f, 9f)
+private val JarShineTopLeft = Offset(-9.2f, -9.2f)
+private val JarShineSize = Size(18.4f, 18.4f)
+private val BellyHighlightStart = Offset(-9.5f, -17f)
+private val BellyHighlightEnd = Offset(-11.5f, -8f)
+private val CrankCenter = Offset(0f, -12f)
 private val SlideTop = Offset(FEEDER_X + 11f, -25f)
 private val SlideBend = Offset(FEEDER_X + 20f, -18f)
 private val SlideLip = Offset(FEEDER_X + 29f, -23.5f)
+private val DoorCenter = SlideTop - Offset(FEEDER_X + 2.5f, 4f)
 private val Landing = listOf(-5f, 6f, 0f, 11f, -10f, 3f, -13f, 8f)
 
 /** Where the numbers go up, spread out so that a stream of them stays readable. */
@@ -420,15 +442,88 @@ private val Heap = listOf(-17f to 0f, 17f to 0f, -12f to 0.35f, 12f to 0.35f, -6
 /** What hangs over the rim once it runs over. */
 private val Over = listOf(-19f to 3.5f, -13f to 6f, 16f to 5f, 21f to 2f, 4f to 6.8f)
 private val Jar = listOf(-9f to 6f, -4f to 8f, 2f to 9f, 7f to 7f, -7f to 1f, -1f to 3f, 5f to 2f, 10f to 1.5f, -3.5f to -2.5f, 2.5f to -2.5f)
-private val Heart = Path().apply {
-    moveTo(0f, 3.6f)
-    cubicTo(-6.5f, -1f, -3.4f, -5.2f, 0f, -2f)
-    cubicTo(3.4f, -5.2f, 6.5f, -1f, 0f, 3.6f)
-    close()
-}
+
+private val RimStroke = Stroke(1.1f, cap = StrokeCap.Round)
+private val SlideOuterStroke = Stroke(8.6f, cap = StrokeCap.Round)
+private val SlideInnerStroke = Stroke(5f, cap = StrokeCap.Round)
+private val JarShineStroke = Stroke(1.8f, cap = StrokeCap.Round)
+
 private val Kibble = Color(0xFFB0682C)
 private val KibbleLight = Color(0xFFCB8440)
 private val KibbleDark = Color(0xFF6E3D17)
 private val KibbleShine = Color(0xFFE9B27A)
 private val MachineBlue = Color(0xFF3FA7F0)
 private val MachineDark = Color(0xFF2478BD)
+private val BowlInsideColor = Color(0xFF4A5D12)
+private val BowlGoldShade = Color(0xFFD9A021)
+private val RimHighlightColor = Color.White.copy(alpha = 0.55f)
+private val BellyHighlightColor = Color.White.copy(alpha = 0.5f)
+private val JarGlassColor = Color(0xFFD9EFFB)
+private val DoorInsideColor = Color(0xFF3A2413)
+private val HeartColor = Color(0xFFFF6B81)
+
+/** Immutable geometry for the bowl, feeder, and hearts, built lazily on first draw so plain-JVM tests stay safe. */
+private object VisitPaths {
+    val bowlFront = Path().apply {
+        moveTo(-25f, MOUTH)
+        cubicTo(-22f, MOUTH + 7.4f, 22f, MOUTH + 7.4f, 25f, MOUTH)
+        cubicTo(26f, -11f, 28f, -5f, 29.5f, -1f)
+        cubicTo(29.5f, 1f, 27f, 1f, 26f, 1f)
+        lineTo(-26f, 1f)
+        cubicTo(-27f, 1f, -29.5f, 1f, -29.5f, -1f)
+        cubicTo(-28f, -5f, -26f, -11f, -25f, MOUTH)
+        close()
+    }
+
+    val bowlBottomShade = Path.combine(
+        PathOperation.Intersect,
+        bowlFront,
+        Path().apply {
+            moveTo(-30f, -2.4f)
+            cubicTo(-12f, 0.4f, 12f, 0.4f, 30f, -2.4f)
+            lineTo(30f, 2f)
+            lineTo(-30f, 2f)
+            close()
+        },
+    )
+
+    val bowlRim = Path().apply {
+        moveTo(-23.5f, MOUTH + 2.4f)
+        cubicTo(-20f, MOUTH + 8.6f, 20f, MOUTH + 8.6f, 23.5f, MOUTH + 2.4f)
+    }
+
+    val feederSlide = Path().apply {
+        val at = Offset(FEEDER_X, 0f)
+        (SlideTop - at).let { moveTo(it.x - 3f, it.y) }
+        quadraticTo((SlideBend - at).x, (SlideBend - at).y, (SlideLip - at).x, (SlideLip - at).y)
+    }
+
+    val jarInside = Path().apply { addOval(Rect(Offset.Zero, 12f)) }
+
+    val feederLid = Path().apply {
+        moveTo(-9f, 1.5f)
+        cubicTo(-8f, -4.5f, 8f, -4.5f, 9f, 1.5f)
+        close()
+    }
+
+    val feederBelly = Path().apply {
+        moveTo(-9f, -28f)
+        cubicTo(-10f, -20f, -17f, -14f, -15f, 1.5f)
+        lineTo(15f, 1.5f)
+        cubicTo(17f, -14f, 10f, -20f, 9f, -28f)
+        close()
+    }
+
+    val feederBellyShade = Path.combine(
+        PathOperation.Intersect,
+        feederBelly,
+        Path().apply { addOval(Rect(-20f, -5f, 20f, 7f)) },
+    )
+
+    val heart = Path().apply {
+        moveTo(0f, 3.6f)
+        cubicTo(-6.5f, -1f, -3.4f, -5.2f, 0f, -2f)
+        cubicTo(3.4f, -5.2f, 6.5f, -1f, 0f, 3.6f)
+        close()
+    }
+}
